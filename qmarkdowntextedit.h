@@ -72,6 +72,7 @@ class QMarkdownTextEdit : public QPlainTextEdit {
     void setAutoTextOptions(AutoTextOptions options);
     static bool isValidUrl(const QString &urlString);
     void resetMouseCursor() const;
+    QTextCursor cursorForPosition(const QPoint &position) const;
     void setReadOnly(bool ro);
     void doSearch(QString &searchText,
                   QPlainTextEditSearchWidget::SearchMode searchMode =

@@ -801,6 +801,17 @@ void QMarkdownTextEdit::resetMouseCursor() const {
     viewPort->setCursor(Qt::IBeamCursor);
 }
 
+QTextCursor QMarkdownTextEdit::cursorForPosition(const QPoint &position) const {
+    // Hit-test the same temporary layout used for painting. A wrapped list
+    // can gain visual lines and shift even subsequent, unwrapped blocks.
+    auto *editor = const_cast<QMarkdownTextEdit *>(this);
+    const QVector<BlockLayoutBackup> backups =
+        editor->applyHangingIndentLayout();
+    const QTextCursor cursor = QPlainTextEdit::cursorForPosition(position);
+    editor->restoreHangingIndentLayout(backups);
+    return cursor;
+}
+
 bool QMarkdownTextEdit::hasMarkdownUrlAtViewportPosition(
     const QPoint &position) {
     QTextCursor cursor = cursorForPosition(position);
