@@ -957,6 +957,7 @@ void MarkdownHighlighter::highlightSyntax(const QString &text) {
     bool isMake = false;
     bool isForth = false;
     bool isGDScript = false;
+    bool isRust = false;
     bool isSQL = false;
     bool isTOML = false;
     int startIndex = 0;
@@ -1025,6 +1026,7 @@ void MarkdownHighlighter::highlightSyntax(const QString &text) {
         case HighlighterState::CodeRust + tildeOffset:
         case HighlighterState::CodeRustComment:
         case HighlighterState::CodeRustComment + tildeOffset:
+            isRust = true;
             loadRustData(types, keywords, builtin, literals, others);
             break;
         case HighlighterState::CodeJava:
@@ -1238,6 +1240,14 @@ void MarkdownHighlighter::highlightSyntax(const QString &text) {
                 // string literals
             } else if (text[i] == QLatin1Char('\"') ||
                        text[i] == QLatin1Char('\'')) {
+                if (isRust && text[i] == QLatin1Char('\'')) {
+                    const int end =
+                        rustLifetimeEnd(text.constData(), textLen, i);
+                    if (end != i) {
+                        i = end;
+                        continue;
+                    }
+                }
                 i = highlightStringLiterals(text.at(i), text, i);
             }
             if (i >= textLen) {

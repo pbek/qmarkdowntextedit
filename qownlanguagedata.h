@@ -135,6 +135,7 @@ void loadRustData(QMultiHash<char, QLatin1String> &types,
                   QMultiHash<char, QLatin1String> &builtin,
                   QMultiHash<char, QLatin1String> &literals,
                   QMultiHash<char, QLatin1String> &other);
+int rustLifetimeEnd(const QChar *text, int length, int start);
 
 /********************************************************/
 /***   Java DATA      ***********************************/

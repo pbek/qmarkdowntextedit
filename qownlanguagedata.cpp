@@ -1379,6 +1379,23 @@ void loadRustData(QMultiHash<char, QLatin1String> &types,
     other = rust_other;
 }
 
+int rustLifetimeEnd(const QChar *text, int length, int start) {
+    int end = start + 1;
+    if (end == length ||
+        !(text[end].isLetter() || text[end] == QLatin1Char('_'))) {
+        return start;
+    }
+
+    while (++end < length) {
+        const QChar c = text[end];
+        if (!c.isLetterOrNumber() && !c.isMark() && c != QLatin1Char('_')) {
+            break;
+        }
+    }
+    // Leave quoted characters such as 'a' to the literal highlighter.
+    return end < length && text[end] == QLatin1Char('\'') ? start : end;
+}
+
 /********************************************************/
 /***   Java DATA      ***********************************/
 /********************************************************/
