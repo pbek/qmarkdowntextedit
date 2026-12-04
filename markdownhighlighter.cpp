@@ -882,21 +882,31 @@ void MarkdownHighlighter::highlightCodeFence(const QString &text) {
  */
 void MarkdownHighlighter::highlightCodeBlock(const QString &text,
                                              const QString &opener) {
+    const int previousState = previousBlockState();
+    const bool inCodeBlock = isCodeBlock(previousState);
     if (text.startsWith(opener)) {
-        // if someone decides to put these on the same line
-        // interpret it as inline code, not code block
-        if (text.endsWith(QLatin1String("```")) && text.length() > 3) {
+        if (inCodeBlock) {
+            // A longer run of the same marker can close the block, but
+            // anything other than ASCII spaces or tabs after it is code.
+            auto pos = opener.length();
+            while (pos < text.length() && text.at(pos) == opener.at(0)) ++pos;
+            for (; pos < text.length(); ++pos) {
+                const QChar ch = text.at(pos);
+                if (ch != QLatin1Char(' ') && ch != QLatin1Char('\t')) {
+                    setCurrentBlockState(previousState);
+                    highlightSyntax(text);
+                    return;
+                }
+            }
+        } else if (text.endsWith(QLatin1String("```")) && text.length() > 3) {
+            // Treat paired backtick delimiters on one line as inline code.
             setFormat(3, text.length() - 3,
                       _formats[HighlighterState::InlineCodeBlock]);
             setFormat(0, 3, currentMaskedFormat());
             setFormat(text.length() - 3, 3, currentMaskedFormat());
             return;
         }
-        if ((previousBlockState() != CodeBlock &&
-             previousBlockState() != CodeBlockTilde) &&
-            (previousBlockState() != CodeBlockComment &&
-             previousBlockState() != CodeBlockTildeComment) &&
-            previousBlockState() < CodeCpp) {
+        if (!inCodeBlock) {
             QString lang = text.mid(opener.length()).trimmed().toLower();
             const bool hasAttributeSyntax =
                 lang.startsWith(QLatin1String("{."));
@@ -922,7 +932,7 @@ void MarkdownHighlighter::highlightCodeBlock(const QString &text,
                     opener == QLatin1String("```") ? CodeBlock : CodeBlockTilde;
                 setCurrentBlockState(state);
             }
-        } else if (isCodeBlock(previousBlockState())) {
+        } else {
             const int state = opener == QLatin1String("```")
                                   ? CodeBlockEnd
                                   : CodeBlockTildeEnd;
@@ -936,8 +946,8 @@ void MarkdownHighlighter::highlightCodeBlock(const QString &text,
         }
 
         setFormat(0, text.length(), maskedFormat);
-    } else if (isCodeBlock(previousBlockState())) {
-        setCurrentBlockState(previousBlockState());
+    } else if (inCodeBlock) {
+        setCurrentBlockState(previousState);
         highlightSyntax(text);
     }
 }
