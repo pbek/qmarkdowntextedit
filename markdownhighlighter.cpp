@@ -2550,6 +2550,24 @@ static QString stripTrailingBrackets(const QString &url) {
     return result;
 }
 
+static bool isBareLinkStart(const QString &text, int startIndex) {
+    // Opening emphasis markers can precede a URL, but underscores within a
+    // word (such as "key_tel:") must not introduce one.
+    while (startIndex > 0 && text.at(startIndex - 1) == QLatin1Char('_')) {
+        --startIndex;
+    }
+    if (startIndex == 0) return true;
+
+    const QChar previous = text.at(startIndex - 1);
+    const auto codePoint =
+        previous.isLowSurrogate() && startIndex > 1 &&
+                text.at(startIndex - 2).isHighSurrogate()
+            ? QChar::surrogateToUcs4(text.at(startIndex - 2), previous)
+            : previous.unicode();
+    return !QChar::isLetterOrNumber(codePoint) && !QChar::isMark(codePoint) &&
+           QChar::category(codePoint) != QChar::Punctuation_Connector;
+}
+
 // Helper function for MarkdownHighlighter::highlightLinkOrImage
 bool isLink(const QString &text) {
     static const QLatin1String supportedSchemes[] = {
@@ -2708,7 +2726,7 @@ int MarkdownHighlighter::highlightLinkOrImage(const QString &text,
 
         return closingChar;
     }
-    // Highlight http and www links
+    // Highlight bare links and HTML href attributes
     else if (startChar != QLatin1Char('[')) {
         int space = text.indexOf(QLatin1Char(' '), startIndex);
         if (space == -1) space = text.length();
@@ -2730,7 +2748,8 @@ int MarkdownHighlighter::highlightLinkOrImage(const QString &text,
         // Strip trailing unbalanced brackets from the URL
         link = stripTrailingBrackets(link);
 
-        if (!isLink(link)) return startIndex;
+        if (!isLink(link) || !isBareLinkStart(text, startIndex))
+            return startIndex;
 
         auto linkLength = link.length();
 
