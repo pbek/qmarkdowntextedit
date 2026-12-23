@@ -2580,7 +2580,10 @@ bool isLink(const QString &text) {
         QLatin1String("spotify:"), QLatin1String("steam:"),
         QLatin1String("bitcoin:"), QLatin1String("magnet:"),
         QLatin1String("ed2k://"),  QLatin1String("news:"),
-        QLatin1String("ssh://"),   QLatin1String("note://")};
+        QLatin1String("ssh://"),   QLatin1String("note://"),
+        // Nano (XNO) payment URIs always carry a nano_ address, so match on
+        // that rather than on "nano:" alone (which could be the editor name)
+        QLatin1String("nano:nano_")};
 
     for (const QLatin1String &scheme : supportedSchemes) {
         if (text.startsWith(scheme)) {
