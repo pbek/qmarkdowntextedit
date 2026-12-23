@@ -1491,7 +1491,14 @@ bool QMarkdownTextEdit::openLinkAtCursorPosition() {
 bool QMarkdownTextEdit::isValidUrl(const QString &urlString) {
     static QRegularExpression regex(R"(^\w+:\/\/.+)");
     const QRegularExpressionMatch match = regex.match(urlString);
-    return match.hasMatch();
+    if (match.hasMatch()) {
+        return true;
+    }
+
+    // Nano (XNO) payment URIs have no "//", e.g. nano:nano_1...?amount=...
+    static const QRegularExpression nanoRegex(QStringLiteral(
+        R"(^nano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59}(\?\S*)?$)"));
+    return nanoRegex.match(urlString).hasMatch();
 }
 
 /**
@@ -1654,6 +1661,16 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     // match urls like this: http://mylink
     static QRegularExpression regex3(R"(\b\w+?:\/\/[^\s]+)");
     iterator = regex3.globalMatch(text);
+    while (iterator.hasNext()) {
+        QRegularExpressionMatch match = iterator.next();
+        QString url = stripTrailingBrackets(match.captured(0));
+        urlMap[url] = url;
+    }
+
+    // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
+    static const QRegularExpression nanoRegex(QStringLiteral(
+        R"(\bnano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59}(\?\S*)?)"));
+    iterator = nanoRegex.globalMatch(text);
     while (iterator.hasNext()) {
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
