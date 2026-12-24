@@ -39,6 +39,7 @@
 #include <QRegularExpressionMatch>
 #include <QRegularExpressionMatchIterator>
 #include <QScrollBar>
+#include <QSet>
 #include <QStyleHints>
 #include <QTextBlock>
 #include <QTextLayout>
@@ -1634,6 +1635,10 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         urlMap[footnote] = QStringLiteral("#qon-footnote-") + match.captured(1);
     }
 
+    // start of each explicit <...> or [text](...) destination; the bare Nano
+    // link search below leaves those alone, since they are taken as written
+    QSet<int> explicitStarts;
+
     // match urls like this: <http://mylink>
     //    re = QRegularExpression("(<(.+?:\\/\\/.+?)>)");
     static QRegularExpression regex1(QStringLiteral("(<(.+?)>)"));
@@ -1643,6 +1648,7 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QString linkText = match.captured(1);
         QString url = match.captured(2);
         urlMap[linkText] = url;
+        explicitStarts << match.capturedStart(2);
     }
 
     // match urls like this: [this url](http://mylink)
@@ -1654,6 +1660,7 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QString linkText = match.captured(1);
         QString url = match.captured(2);
         urlMap[linkText] = url;
+        explicitStarts << match.capturedStart(2);
     }
 
     // match urls like this: http://mylink
@@ -1669,6 +1676,9 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     // (same rule as the highlighter, see MarkdownHighlighter)
     for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
          index = text.indexOf(QLatin1String("nano:"), index + 1)) {
+        if (explicitStarts.contains(index)) {
+            continue;
+        }
         const int length =
             MarkdownHighlighter::nanoPaymentUriLength(text, index);
         if (length > 0) {

@@ -2569,6 +2569,19 @@ static bool isBareLinkStart(const QString &text, int startIndex) {
 }
 
 /**
+ * @brief Pattern shared by nanoPaymentUriLength() and isNanoPaymentUri()
+ *
+ * "nano:nano_", the 60-character address, an end boundary (no letter or digit
+ * next, and no "_" that attaches a suffix such as "_extra"), then an optional
+ * "?query".
+ */
+static QString nanoPaymentUriPattern() {
+    return QStringLiteral(
+        R"(nano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59})"
+        R"((?![0-9A-Za-z])(?!_+[0-9A-Za-z])(?:\?[^\s<>]*)?)");
+}
+
+/**
  * @brief Length of the Nano (XNO) payment URI starting at startIndex, or 0
  *
  * A Nano payment URI is "nano:" followed by a full nano_ address (60
@@ -2576,8 +2589,12 @@ static bool isBareLinkStart(const QString &text, int startIndex) {
  * nano:nano_3t6k...ohr3?amount=1000. The address must end there: a longer
  * run of address characters is not a link, so a too-long address is never
  * cut down to its first 60 characters. "nano:" alone (the editor's name in
- * ordinary prose) is not a link. Trailing Markdown wrappers and unbalanced
- * brackets are left out, the same way as for other bare links.
+ * ordinary prose) is not a link, and neither is an address with a suffix
+ * attached by "_" (nano_..._extra), while "_nano:nano_..._" still works as an
+ * emphasis-wrapped link. Trailing Markdown wrappers, unbalanced brackets and
+ * sentence punctuation after a query are left out, the same way as for other
+ * bare links. Use isNanoPaymentUri() for an explicit destination (<...> or
+ * [text](...)), which is taken as written.
  */
 int MarkdownHighlighter::nanoPaymentUriLength(const QString &text,
                                               int startIndex) {
@@ -2586,9 +2603,8 @@ int MarkdownHighlighter::nanoPaymentUriLength(const QString &text,
         return 0;
     }
 
-    static const QRegularExpression nanoUriRegex(QStringLiteral(
-        R"(\Gnano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59})"
-        R"((?![0-9A-Za-z])(?:\?[^\s<>]*)?)"));
+    static const QRegularExpression nanoUriRegex(
+        QStringLiteral(R"(\G)") + nanoPaymentUriPattern());
     const QRegularExpressionMatch match =
         nanoUriRegex.match(text, startIndex);
     if (!match.hasMatch() || match.capturedStart() != startIndex) {
@@ -2617,7 +2633,12 @@ int MarkdownHighlighter::nanoPaymentUriLength(const QString &text,
  * @brief Returns true if text is exactly one Nano (XNO) payment URI
  */
 bool MarkdownHighlighter::isNanoPaymentUri(const QString &text) {
-    return !text.isEmpty() && nanoPaymentUriLength(text) == text.length();
+    // an explicit destination is validated as written: "?label=Thanks!" in
+    // <nano:...?label=Thanks!> keeps its "!"
+    static const QRegularExpression exactRegex(
+        QStringLiteral(R"(\A(?:)") + nanoPaymentUriPattern() +
+        QStringLiteral(R"()\z)"));
+    return exactRegex.match(text).hasMatch();
 }
 
 // Helper function for MarkdownHighlighter::highlightLinkOrImage
