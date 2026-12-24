@@ -1666,15 +1666,24 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
             qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
 
+    // bare web links are added after the Nano search below, so that a link
+    // inside a Nano URI's query (nano:...?message=https://...) is left out
+    struct BareLink {
+        int start;
+        int end;
+        QString text;
+        QString url;
+    };
+    QVector<BareLink> bareLinks;
+
     // match urls like this: http://mylink
     static QRegularExpression regex3(R"(\b\w+?:\/\/[^\s]+)");
     iterator = regex3.globalMatch(text);
     while (iterator.hasNext()) {
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
-        urlMap[url] = url;
-        linkSpans.append(qMakePair(match.capturedStart(0),
-                                   match.capturedStart(0) + int(url.length())));
+        const int start = match.capturedStart(0);
+        bareLinks.append({start, start + int(url.length()), url, url});
     }
 
     // match urls like this: www.github.com
@@ -1683,13 +1692,20 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     while (iterator.hasNext()) {
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
-        urlMap[url] = QStringLiteral("https://") + url;
-        linkSpans.append(qMakePair(match.capturedStart(0),
-                                   match.capturedStart(0) + int(url.length())));
+        const int start = match.capturedStart(0);
+        bareLinks.append({start, start + int(url.length()), url,
+                          QStringLiteral("https://") + url});
+    }
+
+    for (const auto &link : bareLinks) {
+        linkSpans.append(qMakePair(link.start, link.end));
     }
 
     // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
-    // (same rule as the highlighter, see MarkdownHighlighter)
+    // (same rule as the highlighter, see MarkdownHighlighter); the enclosing
+    // link wins: a Nano URI inside another link is skipped here, and a bare
+    // web link inside a Nano URI is skipped below
+    QVector<QPair<int, int>> nanoSpans;
     for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
          index = text.indexOf(QLatin1String("nano:"), index + 1)) {
         bool insideLink = false;
@@ -1707,6 +1723,20 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         if (length > 0) {
             const QString url = text.mid(index, length);
             urlMap[url] = url;
+            nanoSpans.append(qMakePair(index, index + length));
+        }
+    }
+
+    for (const auto &link : bareLinks) {
+        bool insideNanoUri = false;
+        for (const auto &span : nanoSpans) {
+            if (link.start > span.first && link.start < span.second) {
+                insideNanoUri = true;
+                break;
+            }
+        }
+        if (!insideNanoUri) {
+            urlMap[link.text] = link.url;
         }
     }
 
