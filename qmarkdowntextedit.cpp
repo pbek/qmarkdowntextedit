@@ -39,7 +39,7 @@
 #include <QRegularExpressionMatch>
 #include <QRegularExpressionMatchIterator>
 #include <QScrollBar>
-#include <QSet>
+#include <QVector>
 #include <QStyleHints>
 #include <QTextBlock>
 #include <QTextLayout>
@@ -1635,9 +1635,10 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         urlMap[footnote] = QStringLiteral("#qon-footnote-") + match.captured(1);
     }
 
-    // start of each explicit <...> or [text](...) destination; the bare Nano
-    // link search below leaves those alone, since they are taken as written
-    QSet<int> explicitStarts;
+    // spans of the links found below; the bare Nano link search at the end
+    // leaves out anything inside them (an explicit destination is taken as
+    // written, and a nano: inside a web link's query belongs to that link)
+    QVector<QPair<int, int>> linkSpans;
 
     // match urls like this: <http://mylink>
     //    re = QRegularExpression("(<(.+?:\\/\\/.+?)>)");
@@ -1648,7 +1649,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QString linkText = match.captured(1);
         QString url = match.captured(2);
         urlMap[linkText] = url;
-        explicitStarts << match.capturedStart(2);
+        linkSpans.append(
+            qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
 
     // match urls like this: [this url](http://mylink)
@@ -1660,7 +1662,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QString linkText = match.captured(1);
         QString url = match.captured(2);
         urlMap[linkText] = url;
-        explicitStarts << match.capturedStart(2);
+        linkSpans.append(
+            qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
 
     // match urls like this: http://mylink
@@ -1670,21 +1673,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
         urlMap[url] = url;
-    }
-
-    // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
-    // (same rule as the highlighter, see MarkdownHighlighter)
-    for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
-         index = text.indexOf(QLatin1String("nano:"), index + 1)) {
-        if (explicitStarts.contains(index)) {
-            continue;
-        }
-        const int length =
-            MarkdownHighlighter::nanoPaymentUriLength(text, index);
-        if (length > 0) {
-            const QString url = text.mid(index, length);
-            urlMap[url] = url;
-        }
+        linkSpans.append(qMakePair(match.capturedStart(0),
+                                   match.capturedStart(0) + int(url.length())));
     }
 
     // match urls like this: www.github.com
@@ -1694,6 +1684,30 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
         urlMap[url] = QStringLiteral("https://") + url;
+        linkSpans.append(qMakePair(match.capturedStart(0),
+                                   match.capturedStart(0) + int(url.length())));
+    }
+
+    // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
+    // (same rule as the highlighter, see MarkdownHighlighter)
+    for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
+         index = text.indexOf(QLatin1String("nano:"), index + 1)) {
+        bool insideLink = false;
+        for (const auto &span : linkSpans) {
+            if (index >= span.first && index < span.second) {
+                insideLink = true;
+                break;
+            }
+        }
+        if (insideLink) {
+            continue;
+        }
+        const int length =
+            MarkdownHighlighter::nanoPaymentUriLength(text, index);
+        if (length > 0) {
+            const QString url = text.mid(index, length);
+            urlMap[url] = url;
+        }
     }
 
     // match reference urls like this: [this url][1] with this later:
