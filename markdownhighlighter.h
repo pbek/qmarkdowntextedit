@@ -242,6 +242,11 @@ class MarkdownHighlighter : public QSyntaxHighlighter {
     int currentCursorBlockNumber() const { return _currentCursorBlockNumber; }
     bool hideFormattingSyntax() const { return _hideFormattingSyntax; }
 
+    // Nano (XNO) payment URIs (nano:nano_<address>[?query]). Highlighting and
+    // click detection both use these, so they agree on what is a link.
+    static int nanoPaymentUriLength(const QString &text, int startIndex = 0);
+    static bool isNanoPaymentUri(const QString &text);
+
    Q_SIGNALS:
     void highlightingFinished();
 

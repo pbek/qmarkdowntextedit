@@ -1467,7 +1467,12 @@ bool QMarkdownTextEdit::openLinkAtCursorPosition() {
     // No signal handlers connected, use base class logic (backward
     // compatibility)
     qDebug() << __func__ << " - No signal handlers, using base class openUrl";
-    if ((url.isValid() && isValidUrl(urlString)) || isRelativeFileUrl ||
+    // Nano (XNO) payment URIs have no "//", so isValidUrl() does not accept
+    // them; they are opened if they pass the highlighter's Nano link rule
+    const bool isNanoPaymentUri =
+        MarkdownHighlighter::isNanoPaymentUri(urlString);
+    if ((url.isValid() && (isValidUrl(urlString) || isNanoPaymentUri)) ||
+        isRelativeFileUrl ||
         urlString.startsWith(QStringLiteral("wikilink:")) ||
         isLegacyAttachmentUrl) {
         // ignore some schemata
@@ -1491,14 +1496,7 @@ bool QMarkdownTextEdit::openLinkAtCursorPosition() {
 bool QMarkdownTextEdit::isValidUrl(const QString &urlString) {
     static QRegularExpression regex(R"(^\w+:\/\/.+)");
     const QRegularExpressionMatch match = regex.match(urlString);
-    if (match.hasMatch()) {
-        return true;
-    }
-
-    // Nano (XNO) payment URIs have no "//", e.g. nano:nano_1...?amount=...
-    static const QRegularExpression nanoRegex(QStringLiteral(
-        R"(^nano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59}(\?\S*)?$)"));
-    return nanoRegex.match(urlString).hasMatch();
+    return match.hasMatch();
 }
 
 /**
@@ -1668,13 +1666,15 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     }
 
     // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
-    static const QRegularExpression nanoRegex(QStringLiteral(
-        R"(\bnano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59}(\?\S*)?)"));
-    iterator = nanoRegex.globalMatch(text);
-    while (iterator.hasNext()) {
-        QRegularExpressionMatch match = iterator.next();
-        QString url = stripTrailingBrackets(match.captured(0));
-        urlMap[url] = url;
+    // (same rule as the highlighter, see MarkdownHighlighter)
+    for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
+         index = text.indexOf(QLatin1String("nano:"), index + 1)) {
+        const int length =
+            MarkdownHighlighter::nanoPaymentUriLength(text, index);
+        if (length > 0) {
+            const QString url = text.mid(index, length);
+            urlMap[url] = url;
+        }
     }
 
     // match urls like this: www.github.com
