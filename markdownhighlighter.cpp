@@ -2620,7 +2620,7 @@ int MarkdownHighlighter::nanoPaymentUriLength(const QString &text,
         changed = stripped.length() != uri.length();
         uri = stripped;
         while (uri.length() > addressEnd &&
-               QStringLiteral(".,;:!?'\"").contains(uri.back())) {
+               QStringLiteral(".,;:!?'\"").contains(uri.at(uri.length() - 1))) {
             uri.chop(1);
             changed = true;
         }
