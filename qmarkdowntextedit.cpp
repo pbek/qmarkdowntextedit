@@ -39,12 +39,14 @@
 #include <QRegularExpressionMatch>
 #include <QRegularExpressionMatchIterator>
 #include <QScrollBar>
+#include <QVector>
 #include <QStyleHints>
 #include <QTextBlock>
 #include <QTextLayout>
 #include <QTimer>
 #include <QUrl>
 #include <QWheelEvent>
+#include <algorithm>
 #include <utility>
 
 #include "linenumberarea.h"
@@ -1467,7 +1469,12 @@ bool QMarkdownTextEdit::openLinkAtCursorPosition() {
     // No signal handlers connected, use base class logic (backward
     // compatibility)
     qDebug() << __func__ << " - No signal handlers, using base class openUrl";
-    if ((url.isValid() && isValidUrl(urlString)) || isRelativeFileUrl ||
+    // Nano (XNO) payment URIs have no "//", so isValidUrl() does not accept
+    // them; they are opened if they pass the highlighter's Nano link rule
+    const bool isNanoPaymentUri =
+        MarkdownHighlighter::isNanoPaymentUri(urlString);
+    if ((url.isValid() && (isValidUrl(urlString) || isNanoPaymentUri)) ||
+        isRelativeFileUrl ||
         urlString.startsWith(QStringLiteral("wikilink:")) ||
         isLegacyAttachmentUrl) {
         // ignore some schemata
@@ -1618,6 +1625,23 @@ static QString stripTrailingBrackets(const QString &url) {
 QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     const QString &text) {
     QMap<QString, QString> urlMap;
+    const QVector<MarkdownUrlMatch> matches =
+        parseMarkdownUrlMatchesFromText(text);
+    for (const auto &match : matches) {
+        urlMap[match.linkText] = match.url;
+    }
+    return urlMap;
+}
+
+/**
+ * @brief Returns the parsed Markdown urls with the span of their link texts
+ *
+ * @param text
+ * @return parsed urls, in the order they were found
+ */
+QVector<QMarkdownTextEdit::MarkdownUrlMatch>
+QMarkdownTextEdit::parseMarkdownUrlMatchesFromText(const QString &text) {
+    QVector<MarkdownUrlMatch> matches;
     QRegularExpressionMatchIterator iterator;
 
     static const QRegularExpression footnoteRegex(
@@ -1626,8 +1650,15 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     while (iterator.hasNext()) {
         const QRegularExpressionMatch match = iterator.next();
         const QString footnote = match.captured(0);
-        urlMap[footnote] = QStringLiteral("#qon-footnote-") + match.captured(1);
+        matches.append({int(match.capturedStart(0)), int(match.capturedEnd(0)),
+                        footnote,
+                        QStringLiteral("#qon-footnote-") + match.captured(1)});
     }
+
+    // spans of the links found below; the bare Nano link search at the end
+    // leaves out anything inside them (an explicit destination is taken as
+    // written, and a nano: inside a web link's query belongs to that link)
+    QVector<QPair<int, int>> linkSpans;
 
     // match urls like this: <http://mylink>
     //    re = QRegularExpression("(<(.+?:\\/\\/.+?)>)");
@@ -1637,7 +1668,10 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString linkText = match.captured(1);
         QString url = match.captured(2);
-        urlMap[linkText] = url;
+        matches.append({int(match.capturedStart(1)), int(match.capturedEnd(1)),
+                        linkText, url});
+        linkSpans.append(
+            qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
 
     // match urls like this: [this url](http://mylink)
@@ -1648,8 +1682,21 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString linkText = match.captured(1);
         QString url = match.captured(2);
-        urlMap[linkText] = url;
+        matches.append({int(match.capturedStart(1)), int(match.capturedEnd(1)),
+                        linkText, url});
+        linkSpans.append(
+            qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
+
+    // bare web links are added after the Nano search below, so that a link
+    // inside a Nano URI's query (nano:...?message=https://...) is left out
+    struct BareLink {
+        int start;
+        int end;
+        QString text;
+        QString url;
+    };
+    QVector<BareLink> bareLinks;
 
     // match urls like this: http://mylink
     static QRegularExpression regex3(R"(\b\w+?:\/\/[^\s]+)");
@@ -1657,7 +1704,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     while (iterator.hasNext()) {
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
-        urlMap[url] = url;
+        const int start = match.capturedStart(0);
+        bareLinks.append({start, start + int(url.length()), url, url});
     }
 
     // match urls like this: www.github.com
@@ -1666,7 +1714,56 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     while (iterator.hasNext()) {
         QRegularExpressionMatch match = iterator.next();
         QString url = stripTrailingBrackets(match.captured(0));
-        urlMap[url] = QStringLiteral("https://") + url;
+        const int start = match.capturedStart(0);
+        bareLinks.append({start, start + int(url.length()), url,
+                          QStringLiteral("https://") + url});
+    }
+
+    for (const auto &link : bareLinks) {
+        linkSpans.append(qMakePair(link.start, link.end));
+    }
+
+    // match Nano (XNO) payment URIs like this: nano:nano_1...?amount=...
+    // (same rule as the highlighter, see MarkdownHighlighter); the enclosing
+    // link wins: a Nano URI inside another link is skipped here, and a bare
+    // web link inside a Nano URI is skipped below
+    QVector<QPair<int, int>> nanoSpans;
+    for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
+         index = text.indexOf(QLatin1String("nano:"), index + 1)) {
+        const auto startsInside =
+            [index](const QVector<QPair<int, int>> &spans) {
+                for (const auto &span : spans) {
+                    if (index >= span.first && index < span.second) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+        // a nano: inside another link, or inside the query of a Nano URI
+        // accepted to its left (nano:...?message=nano:...), is part of it
+        if (startsInside(linkSpans) || startsInside(nanoSpans)) {
+            continue;
+        }
+        const int length =
+            MarkdownHighlighter::nanoPaymentUriLength(text, index);
+        if (length > 0) {
+            const QString url = text.mid(index, length);
+            matches.append({index, index + length, url, url});
+            nanoSpans.append(qMakePair(index, index + length));
+        }
+    }
+
+    for (const auto &link : bareLinks) {
+        bool insideNanoUri = false;
+        for (const auto &span : nanoSpans) {
+            if (link.start > span.first && link.start < span.second) {
+                insideNanoUri = true;
+                break;
+            }
+        }
+        if (!insideNanoUri) {
+            matches.append({link.start, link.end, link.text, link.url});
+        }
     }
 
     // match reference urls like this: [this url][1] with this later:
@@ -1689,7 +1786,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
 
         if (urlMatch.hasMatch()) {
             QString url = urlMatch.captured(1);
-            urlMap[linkText] = url;
+            matches.append({int(match.capturedStart(1)),
+                            int(match.capturedEnd(1)), linkText, url});
         }
     }
 
@@ -1704,10 +1802,11 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         // the note name contains spaces or other special characters
         const QString encodedName = QString::fromUtf8(
             QUrl::toPercentEncoding(noteName, QByteArrayLiteral("/-#")));
-        urlMap[fullMatch] = QStringLiteral("wikilink:") + encodedName;
+        matches.append({int(match.capturedStart(0)), int(match.capturedEnd(0)),
+                        fullMatch, QStringLiteral("wikilink:") + encodedName});
     }
 
-    return urlMap;
+    return matches;
 }
 
 /**
@@ -1720,25 +1819,25 @@ QString QMarkdownTextEdit::getMarkdownUrlAtPosition(const QString &text,
                                                     int position) {
     QString url;
 
-    // get a map of parsed Markdown urls with their link texts as key
-    const QMap<QString, QString> urlMap = parseMarkdownUrlsFromText(text);
-    QMap<QString, QString>::const_iterator i = urlMap.constBegin();
-    for (; i != urlMap.constEnd(); ++i) {
-        const QString &linkText = i.key();
-        const QString &urlString = i.value();
+    // use the span where each link was found, not the first occurrence of
+    // its text: the same text can appear again, e.g. inside a Nano URI's
+    // query that the parser left out on purpose
+    QVector<MarkdownUrlMatch> matches = parseMarkdownUrlMatchesFromText(text);
 
-        const int foundPositionStart = text.indexOf(linkText);
+    // check them in the same order as the link-text keyed map did before
+    std::stable_sort(matches.begin(), matches.end(),
+                     [](const MarkdownUrlMatch &a, const MarkdownUrlMatch &b) {
+                         if (a.linkText != b.linkText) {
+                             return a.linkText < b.linkText;
+                         }
+                         return a.start < b.start;
+                     });
 
-        if (foundPositionStart >= 0) {
-            // calculate end position of found linkText
-            const int foundPositionEnd = foundPositionStart + linkText.size();
-
-            // check if position is in found string range
-            if ((position >= foundPositionStart) &&
-                (position <= foundPositionEnd)) {
-                url = urlString;
-                break;
-            }
+    for (const auto &match : matches) {
+        // check if position is in found string range
+        if ((position >= match.start) && (position <= match.end)) {
+            url = match.url;
+            break;
         }
     }
 

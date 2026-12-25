@@ -2568,6 +2568,79 @@ static bool isBareLinkStart(const QString &text, int startIndex) {
            QChar::category(codePoint) != QChar::Punctuation_Connector;
 }
 
+/**
+ * @brief Pattern shared by nanoPaymentUriLength() and isNanoPaymentUri()
+ *
+ * "nano:nano_", the 60-character address, an end boundary (no letter or digit
+ * next, and no "_" that attaches a suffix such as "_extra"), then an optional
+ * "?query".
+ */
+static QString nanoPaymentUriPattern() {
+    return QStringLiteral(
+        R"(nano:nano_[13][13456789abcdefghijkmnopqrstuwxyz]{59})"
+        R"((?![0-9A-Za-z])(?!_+[0-9A-Za-z])(?:\?[^\s<>]*)?)");
+}
+
+/**
+ * @brief Length of the Nano (XNO) payment URI starting at startIndex, or 0
+ *
+ * A Nano payment URI is "nano:" followed by a full nano_ address (60
+ * characters after "nano_") and an optional "?query", e.g.
+ * nano:nano_3t6k...ohr3?amount=1000. The address must end there: a longer
+ * run of address characters is not a link, so a too-long address is never
+ * cut down to its first 60 characters. "nano:" alone (the editor's name in
+ * ordinary prose) is not a link, and neither is an address with a suffix
+ * attached by "_" (nano_..._extra), while "_nano:nano_..._" still works as an
+ * emphasis-wrapped link. Trailing Markdown wrappers, unbalanced brackets and
+ * sentence punctuation after a query are left out, the same way as for other
+ * bare links. Use isNanoPaymentUri() for an explicit destination (<...> or
+ * [text](...)), which is taken as written.
+ */
+int MarkdownHighlighter::nanoPaymentUriLength(const QString &text,
+                                              int startIndex) {
+    if (startIndex < 0 || startIndex >= text.length() ||
+        !isBareLinkStart(text, startIndex)) {
+        return 0;
+    }
+
+    static const QRegularExpression nanoUriRegex(
+        QStringLiteral(R"(\G)") + nanoPaymentUriPattern());
+    const QRegularExpressionMatch match =
+        nanoUriRegex.match(text, startIndex);
+    if (!match.hasMatch() || match.capturedStart() != startIndex) {
+        return 0;
+    }
+
+    // Leave out trailing wrappers, unbalanced brackets and sentence
+    // punctuation after a query (the address itself never ends in either)
+    static const int addressEnd = 5 + 5 + 60;    // "nano:" "nano_" address
+    QString uri = match.captured(0);
+    for (bool changed = true; changed && uri.length() > addressEnd;) {
+        const QString stripped = stripTrailingBrackets(uri);
+        changed = stripped.length() != uri.length();
+        uri = stripped;
+        while (uri.length() > addressEnd &&
+               QStringLiteral(".,;:!?'\"").contains(uri.back())) {
+            uri.chop(1);
+            changed = true;
+        }
+    }
+
+    return uri.length();
+}
+
+/**
+ * @brief Returns true if text is exactly one Nano (XNO) payment URI
+ */
+bool MarkdownHighlighter::isNanoPaymentUri(const QString &text) {
+    // an explicit destination is validated as written: "?label=Thanks!" in
+    // <nano:...?label=Thanks!> keeps its "!"
+    static const QRegularExpression exactRegex(
+        QStringLiteral(R"(\A(?:)") + nanoPaymentUriPattern() +
+        QStringLiteral(R"()\z)"));
+    return exactRegex.match(text).hasMatch();
+}
+
 // Helper function for MarkdownHighlighter::highlightLinkOrImage
 bool isLink(const QString &text) {
     static const QLatin1String supportedSchemes[] = {
@@ -2581,6 +2654,12 @@ bool isLink(const QString &text) {
         QLatin1String("bitcoin:"), QLatin1String("magnet:"),
         QLatin1String("ed2k://"),  QLatin1String("news:"),
         QLatin1String("ssh://"),   QLatin1String("note://")};
+
+    // Nano (XNO) payment URIs carry a full nano_ address; "nano:" alone
+    // (which could be the editor's name) is not a link
+    if (text.startsWith(QLatin1String("nano:"))) {
+        return MarkdownHighlighter::isNanoPaymentUri(text);
+    }
 
     for (const QLatin1String &scheme : supportedSchemes) {
         if (text.startsWith(scheme)) {
@@ -2747,6 +2826,13 @@ int MarkdownHighlighter::highlightLinkOrImage(const QString &text,
 
         // Strip trailing unbalanced brackets from the URL
         link = stripTrailingBrackets(link);
+
+        if (link.startsWith(QLatin1String("nano:"))) {
+            // same rule as click detection in QMarkdownTextEdit
+            const int nanoLength = nanoPaymentUriLength(text, startIndex);
+            if (nanoLength == 0) return startIndex;
+            link = text.mid(startIndex, nanoLength);
+        }
 
         if (!isLink(link) || !isBareLinkStart(text, startIndex))
             return startIndex;

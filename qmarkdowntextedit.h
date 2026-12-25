@@ -159,6 +159,14 @@ class QMarkdownTextEdit : public QPlainTextEdit {
     bool handleTabEntered(bool reverse, const QString &indentCharacters =
                                             QChar::fromLatin1('\t'));
     QMap<QString, QString> parseMarkdownUrlsFromText(const QString &text);
+    struct MarkdownUrlMatch {
+        int start;
+        int end;
+        QString linkText;
+        QString url;
+    };
+    QVector<MarkdownUrlMatch> parseMarkdownUrlMatchesFromText(
+        const QString &text);
     bool handleReturnEntered();
     bool handleBracketClosing(const QChar openingCharacter,
                               QChar closingCharacter = QChar());
