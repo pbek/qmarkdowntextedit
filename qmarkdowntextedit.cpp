@@ -1730,14 +1730,18 @@ QMarkdownTextEdit::parseMarkdownUrlMatchesFromText(const QString &text) {
     QVector<QPair<int, int>> nanoSpans;
     for (int index = text.indexOf(QLatin1String("nano:")); index != -1;
          index = text.indexOf(QLatin1String("nano:"), index + 1)) {
-        bool insideLink = false;
-        for (const auto &span : linkSpans) {
-            if (index >= span.first && index < span.second) {
-                insideLink = true;
-                break;
-            }
-        }
-        if (insideLink) {
+        const auto startsInside =
+            [index](const QVector<QPair<int, int>> &spans) {
+                for (const auto &span : spans) {
+                    if (index >= span.first && index < span.second) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+        // a nano: inside another link, or inside the query of a Nano URI
+        // accepted to its left (nano:...?message=nano:...), is part of it
+        if (startsInside(linkSpans) || startsInside(nanoSpans)) {
             continue;
         }
         const int length =
