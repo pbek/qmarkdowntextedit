@@ -46,6 +46,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QWheelEvent>
+#include <algorithm>
 #include <utility>
 
 #include "linenumberarea.h"
@@ -1624,6 +1625,23 @@ static QString stripTrailingBrackets(const QString &url) {
 QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     const QString &text) {
     QMap<QString, QString> urlMap;
+    const QVector<MarkdownUrlMatch> matches =
+        parseMarkdownUrlMatchesFromText(text);
+    for (const auto &match : matches) {
+        urlMap[match.linkText] = match.url;
+    }
+    return urlMap;
+}
+
+/**
+ * @brief Returns the parsed Markdown urls with the span of their link texts
+ *
+ * @param text
+ * @return parsed urls, in the order they were found
+ */
+QVector<QMarkdownTextEdit::MarkdownUrlMatch>
+QMarkdownTextEdit::parseMarkdownUrlMatchesFromText(const QString &text) {
+    QVector<MarkdownUrlMatch> matches;
     QRegularExpressionMatchIterator iterator;
 
     static const QRegularExpression footnoteRegex(
@@ -1632,7 +1650,9 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
     while (iterator.hasNext()) {
         const QRegularExpressionMatch match = iterator.next();
         const QString footnote = match.captured(0);
-        urlMap[footnote] = QStringLiteral("#qon-footnote-") + match.captured(1);
+        matches.append({int(match.capturedStart(0)), int(match.capturedEnd(0)),
+                        footnote,
+                        QStringLiteral("#qon-footnote-") + match.captured(1)});
     }
 
     // spans of the links found below; the bare Nano link search at the end
@@ -1648,7 +1668,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString linkText = match.captured(1);
         QString url = match.captured(2);
-        urlMap[linkText] = url;
+        matches.append({int(match.capturedStart(1)), int(match.capturedEnd(1)),
+                        linkText, url});
         linkSpans.append(
             qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
@@ -1661,7 +1682,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         QRegularExpressionMatch match = iterator.next();
         QString linkText = match.captured(1);
         QString url = match.captured(2);
-        urlMap[linkText] = url;
+        matches.append({int(match.capturedStart(1)), int(match.capturedEnd(1)),
+                        linkText, url});
         linkSpans.append(
             qMakePair(match.capturedStart(0), match.capturedEnd(0)));
     }
@@ -1722,7 +1744,7 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
             MarkdownHighlighter::nanoPaymentUriLength(text, index);
         if (length > 0) {
             const QString url = text.mid(index, length);
-            urlMap[url] = url;
+            matches.append({index, index + length, url, url});
             nanoSpans.append(qMakePair(index, index + length));
         }
     }
@@ -1736,7 +1758,7 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
             }
         }
         if (!insideNanoUri) {
-            urlMap[link.text] = link.url;
+            matches.append({link.start, link.end, link.text, link.url});
         }
     }
 
@@ -1760,7 +1782,8 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
 
         if (urlMatch.hasMatch()) {
             QString url = urlMatch.captured(1);
-            urlMap[linkText] = url;
+            matches.append({int(match.capturedStart(1)),
+                            int(match.capturedEnd(1)), linkText, url});
         }
     }
 
@@ -1775,10 +1798,11 @@ QMap<QString, QString> QMarkdownTextEdit::parseMarkdownUrlsFromText(
         // the note name contains spaces or other special characters
         const QString encodedName = QString::fromUtf8(
             QUrl::toPercentEncoding(noteName, QByteArrayLiteral("/-#")));
-        urlMap[fullMatch] = QStringLiteral("wikilink:") + encodedName;
+        matches.append({int(match.capturedStart(0)), int(match.capturedEnd(0)),
+                        fullMatch, QStringLiteral("wikilink:") + encodedName});
     }
 
-    return urlMap;
+    return matches;
 }
 
 /**
@@ -1791,25 +1815,25 @@ QString QMarkdownTextEdit::getMarkdownUrlAtPosition(const QString &text,
                                                     int position) {
     QString url;
 
-    // get a map of parsed Markdown urls with their link texts as key
-    const QMap<QString, QString> urlMap = parseMarkdownUrlsFromText(text);
-    QMap<QString, QString>::const_iterator i = urlMap.constBegin();
-    for (; i != urlMap.constEnd(); ++i) {
-        const QString &linkText = i.key();
-        const QString &urlString = i.value();
+    // use the span where each link was found, not the first occurrence of
+    // its text: the same text can appear again, e.g. inside a Nano URI's
+    // query that the parser left out on purpose
+    QVector<MarkdownUrlMatch> matches = parseMarkdownUrlMatchesFromText(text);
 
-        const int foundPositionStart = text.indexOf(linkText);
+    // check them in the same order as the link-text keyed map did before
+    std::stable_sort(matches.begin(), matches.end(),
+                     [](const MarkdownUrlMatch &a, const MarkdownUrlMatch &b) {
+                         if (a.linkText != b.linkText) {
+                             return a.linkText < b.linkText;
+                         }
+                         return a.start < b.start;
+                     });
 
-        if (foundPositionStart >= 0) {
-            // calculate end position of found linkText
-            const int foundPositionEnd = foundPositionStart + linkText.size();
-
-            // check if position is in found string range
-            if ((position >= foundPositionStart) &&
-                (position <= foundPositionEnd)) {
-                url = urlString;
-                break;
-            }
+    for (const auto &match : matches) {
+        // check if position is in found string range
+        if ((position >= match.start) && (position <= match.end)) {
+            url = match.url;
+            break;
         }
     }
 
